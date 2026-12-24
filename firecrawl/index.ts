@@ -11,12 +11,15 @@
  *   - firecrawl_crawl: Recursively gather content from entire sites (async)
  *
  * Setup:
- *   Works out of the box against a self-hosted Firecrawl instance (no API key
- *   needed). Set FIRECRAWL_BASE_URL to point at your instance, or use the
- *   default. Optionally set FIRECRAWL_API_KEY (or run /firecrawl-key) if your
- *   instance requires authentication.
+ *   Defaults to the homelab Firecrawl instance on icarus over Tailscale.
+ *   Set FIRECRAWL_BASE_URL to point at another instance. Authentication uses
+ *   FIRECRAWL_API_KEY or the key saved by /firecrawl-key in
+ *   ~/.pi/agent/firecrawl-key.
  */
 
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	DEFAULT_MAX_BYTES,
@@ -28,7 +31,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 
-const DEFAULT_FIRECRAWL_BASE_URL = "http://100.90.128.94:3002";
+const DEFAULT_FIRECRAWL_BASE_URL = "http://100.70.139.73:3002";
+const FIRECRAWL_KEY_PATH = join(homedir(), ".pi", "agent", "firecrawl-key");
 
 function getFirecrawlBaseUrl(): string {
 	const configured =
@@ -43,7 +47,13 @@ function getFirecrawlBaseUrl(): string {
 // ---------------------------------------------------------------------------
 
 function getApiKey(_ctx?: ExtensionContext): string | undefined {
-	return process.env.FIRECRAWL_API_KEY;
+	const fromEnv = process.env.FIRECRAWL_API_KEY?.trim();
+	if (fromEnv) return fromEnv;
+	try {
+		return readFileSync(FIRECRAWL_KEY_PATH, "utf8").trim() || undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 async function firecrawlRequest(
@@ -121,10 +131,17 @@ export default function (pi: ExtensionAPI) {
 				current ?? "",
 			);
 			if (newKey && newKey.trim()) {
-				process.env.FIRECRAWL_API_KEY = newKey.trim();
+				const key = newKey.trim();
+				process.env.FIRECRAWL_API_KEY = key;
+				try {
+					mkdirSync(dirname(FIRECRAWL_KEY_PATH), { recursive: true });
+					writeFileSync(FIRECRAWL_KEY_PATH, `${key}\n`, { mode: 0o600 });
+					chmodSync(FIRECRAWL_KEY_PATH, 0o600);
+				} catch (err) {
+					ctx.ui.notify(`Could not persist key: ${err instanceof Error ? err.message : String(err)}`, "warning");
+				}
 				ctx.ui.setStatus("firecrawl", `🔥 Firecrawl ${getFirecrawlBaseUrl()}`);
 				ctx.ui.notify("Firecrawl API key updated", "success");
-				// Persist in session
 				pi.appendEntry("firecrawl:key-set", { ts: Date.now() });
 			}
 		},
@@ -497,7 +514,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.search) body.search = params.search;
 			if (params.includeSubdomains !== undefined) body.includeSubdomains = params.includeSubdomains;
 
-			const { ok, status, data } = await firecrawlRequest("/v1/map", body, apiKey, signal);
+			const { ok, status, data } = await firecrawlRequest("/v2/map", body, apiKey, signal);
 
 			if (!ok) {
 				const msg = data?.error ?? data?.message ?? JSON.stringify(data);
@@ -634,7 +651,7 @@ export default function (pi: ExtensionAPI) {
 
 			onUpdate?.({ content: [{ type: "text", text: "Starting crawl..." }] });
 
-			const { ok, status, data } = await firecrawlRequest("/v1/crawl", body, apiKey, signal);
+			const { ok, status, data } = await firecrawlRequest("/v2/crawl", body, apiKey, signal);
 
 			if (!ok) {
 				const msg = data?.error ?? data?.message ?? JSON.stringify(data);
@@ -653,7 +670,7 @@ export default function (pi: ExtensionAPI) {
 				});
 
 				// Poll for completion
-				const pollUrl = `${getFirecrawlBaseUrl()}/v1/crawl/${crawlId}`;
+				const pollUrl = `${getFirecrawlBaseUrl()}/v2/crawl/${crawlId}`;
 				let pollCount = 0;
 				const maxPolls = 120; // 120 * 5s = 10 minutes max
 
@@ -680,7 +697,7 @@ export default function (pi: ExtensionAPI) {
 						];
 
 						for (const page of pages) {
-							parts.push(`--- ${page.url} ---`);
+							parts.push(`--- ${page.url ?? page.metadata?.url ?? page.metadata?.sourceURL ?? params.url} ---`);
 							if (page.markdown) {
 								parts.push(truncateOutput(page.markdown, "Use firecrawl_scrape for full content"));
 							} else if (page.html) {
@@ -729,7 +746,7 @@ export default function (pi: ExtensionAPI) {
 			];
 
 			for (const page of pages) {
-				parts.push(`--- ${page.url} ---`);
+				parts.push(`--- ${page.url ?? page.metadata?.url ?? page.metadata?.sourceURL ?? params.url} ---`);
 				if (page.markdown) {
 					parts.push(truncateOutput(page.markdown, "Use firecrawl_scrape for full content"));
 				} else if (page.html) {

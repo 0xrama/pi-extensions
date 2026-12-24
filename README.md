@@ -18,8 +18,9 @@ Four tools the model can call:
 - `firecrawl_map` — discover all URLs on a site (useful before crawling)
 - `firecrawl_crawl` — recursively crawl a whole site (async, polls until done)
 
-Needs an API key: set `FIRECRAWL_API_KEY`, or run `/firecrawl-key` to set it interactively.
-The API base URL comes from `FIRECRAWL_BASE_URL` / `FIRECRAWL_API_URL`, defaulting to a local Firecrawl instance.
+Defaults to the homelab Firecrawl instance on icarus (`http://100.70.139.73:3002`).
+Set `FIRECRAWL_API_KEY`, or run `/firecrawl-key` to save it in `~/.pi/agent/firecrawl-key`.
+The API base URL can be overridden with `FIRECRAWL_BASE_URL` / `FIRECRAWL_API_URL`.
 
 ## Install
 
